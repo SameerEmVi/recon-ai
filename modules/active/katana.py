@@ -110,7 +110,7 @@ class KatanaModule(BaseModule):
         self._log.info("katana crawling %s (depth=%s)", url, self.opt("depth"))
 
         from recon.proc import communicate, new_session_kwargs
-        async with self.guard(f"katana:{urlparse(url).hostname or url}"):
+        async with self.guard(f"heavy:{urlparse(url).hostname or url}:katana"):
             try:
                 proc = await asyncio.create_subprocess_exec(
                     *cmd,

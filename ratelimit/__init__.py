@@ -67,6 +67,7 @@ class RateLimiter:
         global_rate_per_sec: float | None = None,
         burst: int | None = None,
         per_target_concurrency: int | None = None,
+        heavy_per_host_concurrency: int | None = None,
         name: str = "global",
         frozen: bool = False,
     ) -> None:
@@ -98,6 +99,16 @@ class RateLimiter:
         self._per_target_conc = per_target_concurrency if (
             per_target_concurrency and per_target_concurrency > 0) else None
         self._target_sems: dict[str, asyncio.Semaphore] = {}
+        # Per-host "heavy tool" serialization: a cap on how many flood-prone
+        # external tools (ffuf/nuclei/katana — they pace themselves INSIDE their
+        # subprocess, so the per-bucket spacing can't throttle their request
+        # stream) may run against ONE host at once. Default 1 ⇒ they take turns,
+        # so N heavy tools on a host sum to ~the scan rate instead of N× it.
+        # Triggered by a "heavy:<host>:<tool>" guard bucket; None ⇒ off (the NOOP
+        # limiter and legacy callers are unaffected).
+        self._heavy_per_host = heavy_per_host_concurrency if (
+            heavy_per_host_concurrency and heavy_per_host_concurrency > 0) else None
+        self._heavy_sems: dict[str, asyncio.Semaphore] = {}
         # Per-target adaptive backoff + cooldown: a WAF/429 on one target pauses
         # THAT target (so other authorized targets keep going), rather than the
         # old single scan-wide penalty. _GLOBAL_KEY holds any scan-wide cooldown.
@@ -145,6 +156,8 @@ class RateLimiter:
             extra += f" global={self._g_rate:g}/s(burst {self._g_cap:g})"
         if self._per_target_conc:
             extra += f" per-target-conc={self._per_target_conc}"
+        if self._heavy_per_host:
+            extra += f" heavy-per-host={self._heavy_per_host}"
         return f"rate={r} concurrency={c}{extra} adaptive-waf=on"
 
     # ── the one entry point every network/subprocess op uses ──────────────────
@@ -158,6 +171,20 @@ class RateLimiter:
             self._target_sems[bucket] = sem
         return sem
 
+    def _heavy_sem(self, bucket: str) -> asyncio.Semaphore | None:
+        """Per-host semaphore for heavy-tool buckets ("heavy:<host>:<tool>"), or
+        None when off / not a heavy bucket. All heavy tools on one host share the
+        host's semaphore, so they take turns regardless of which tool they are."""
+        if self._heavy_per_host is None or not bucket.startswith("heavy:"):
+            return None
+        parts = bucket.split(":")
+        host = parts[1] if len(parts) > 1 and parts[1] else bucket
+        sem = self._heavy_sems.get(host)
+        if sem is None:
+            sem = asyncio.Semaphore(self._heavy_per_host)
+            self._heavy_sems[host] = sem
+        return sem
+
     @asynccontextmanager
     async def guard(self, bucket: str = "global"):
         """Acquire a per-target slot, then a global slot, then space this op's
@@ -165,21 +192,30 @@ class RateLimiter:
         run. Per-target is acquired first so a host at its per-target cap blocks
         there instead of holding global slots and starving other hosts."""
         self._ops += 1
-        tsem = self._target_sem(bucket)
-        if tsem is not None:
-            await tsem.acquire()
+        # Heavy-tool per-host slot is the OUTERMOST hold: a tool waiting its turn
+        # on a host must not sit on a global/per-target slot and starve others.
+        hsem = self._heavy_sem(bucket)
+        if hsem is not None:
+            await hsem.acquire()
         try:
-            if self._sem is not None:
-                await self._sem.acquire()
-            try:
-                await self._throttle(bucket)
-                yield
-            finally:
-                if self._sem is not None:
-                    self._sem.release()
-        finally:
+            tsem = self._target_sem(bucket)
             if tsem is not None:
-                tsem.release()
+                await tsem.acquire()
+            try:
+                if self._sem is not None:
+                    await self._sem.acquire()
+                try:
+                    await self._throttle(bucket)
+                    yield
+                finally:
+                    if self._sem is not None:
+                        self._sem.release()
+            finally:
+                if tsem is not None:
+                    tsem.release()
+        finally:
+            if hsem is not None:
+                hsem.release()
 
     async def _throttle(self, bucket: str) -> None:
         # 1. Aggregate (global) token bucket — the scan-wide rps ceiling that

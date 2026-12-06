@@ -281,6 +281,19 @@ def scan(
         help="Max simultaneous requests to any ONE host (per-target concurrency on the "
              "shared limiter). Applies to every scan. Omit = unlimited per host.",
     ),
+    max_heavy_per_host: int = typer.Option(
+        1, "--max-heavy-per-host",
+        help="How many flood-prone external tools (ffuf/nuclei/katana) may hit ONE host "
+             "at once. They self-pace inside their subprocess, so this serialization — "
+             "not --rate-limit — is what keeps a fragile origin from being overwhelmed. "
+             "Default 1 (take turns); raise for more aggression on robust targets.",
+    ),
+    live_ui: bool = typer.Option(
+        False, "--live-ui",
+        help="Stream this scan's events to a running web console so it appears in the "
+             "Live Monitor (set RECON_AI_WEB_TOKEN, and RECON_AI_API if not :8787). "
+             "Best-effort: if no console is reachable the scan runs unaffected.",
+    ),
     targets_file: str | None = typer.Option(
         None, "--targets-file",
         help="Path to an authorized-subdomain list (one host per line) for --hybrid. "
@@ -572,13 +585,19 @@ def scan(
         hybrid=hybrid,
         workers=workers,
         module_concurrency=module_concurrency,
+        heavy_per_host=max_heavy_per_host,
         hybrid_targets=hybrid_targets,
         scan_resolved_ips=scan_resolved_ips,
         scan_cdn_ips=scan_cdn_ips,
     )
 
+    async def _run() -> None:
+        from cli.live_push import maybe_live_ui
+        async with maybe_live_ui(controller, enabled=live_ui, domain=domain, mode=exec_mode):
+            await controller.run(domain)
+
     try:
-        asyncio.run(controller.run(domain))
+        asyncio.run(_run())
     except KeyboardInterrupt:
         typer.echo(ui.warn("interrupted"), err=True)
         raise typer.Exit(code=130)

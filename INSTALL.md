@@ -9,6 +9,51 @@ external recon binaries, database, and AI configuration.
 
 ---
 
+## 0. Quick start with Docker (recommended)
+
+The whole tool — the Python engine **and** every external binary (subfinder,
+dnsx, httpx, naabu, katana, nuclei, ffuf, gowitness, amass, trufflehog, jsluice,
+rustscan, nmap, exiftool, retire.js, …) — ships in one Linux image, so you skip
+the entire toolchain setup below (and all the Windows gotchas). You only need
+**Docker** (Docker Desktop on Windows/macOS).
+
+```bash
+git clone https://github.com/SameerEmVi/recon-ai.git
+cd recon-ai
+cp .env.example .env            # optional: set a token, API keys, etc.
+
+docker compose up --build       # builds the image, starts Postgres + web console
+docker compose logs -f web      # the auth token is printed here if you left it blank
+```
+
+Then open **http://127.0.0.1:8787** and paste the token (Settings → token). The
+console is bound to loopback by default; the bearer token is the single gate.
+
+Run one-off CLI scans against the same image + database:
+
+```bash
+docker compose run --rm cli osint example.com          # passive tier
+docker compose run --rm cli recon example.com          # + active enumeration
+docker compose run --rm cli pentest example.com        # + vuln checks
+docker compose run --rm cli scan example.com --full    # everything
+```
+
+Results persist in the `results` volume and the `pgdata` Postgres volume.
+`docker compose down` stops the stack (keeps data); add `-v` to wipe volumes.
+
+**Notes**
+- First build is large (several GB — it compiles ~18 Go tools + chromium for
+  screenshots). Tool versions use `@latest`; pin them in the `Dockerfile` for
+  fully reproducible rebuilds.
+- To route tool traffic through Burp running on the host, set
+  `RECON_AI_PROXY=http://host.docker.internal:8080` in `.env`.
+- To reach the console from another machine, map the port without the loopback
+  prefix in `docker-compose.yml` — and make sure `RECON_AI_WEB_TOKEN` is set.
+
+The rest of this guide is for a **native (non-Docker)** install.
+
+---
+
 ## 1. Prerequisites
 
 | Requirement | Needed for | Notes |

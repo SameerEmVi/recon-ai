@@ -56,7 +56,8 @@ class NucleiWrapper:
         log.debug("[nuclei] %s", " ".join(cmd))
 
         from recon.proc import communicate, new_session_kwargs
-        async with self._limiter.guard("nuclei"):
+        _host = urlparse(target_url).hostname or target_url
+        async with self._limiter.guard(f"heavy:{_host}:nuclei"):
             try:
                 proc = await asyncio.create_subprocess_exec(
                     *cmd,

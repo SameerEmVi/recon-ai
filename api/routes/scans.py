@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 
 from api.auth import require_token
 from api.scans import ScopeRejected
-from api.schemas import ScanCreate, ScanCreated, ScanStatus
+from api.schemas import FrameIngest, Message, ScanCreate, ScanCreated, ScanStatus
 
 router = APIRouter(prefix="/api/scans", tags=["scans"], dependencies=[Depends(require_token)])
 
@@ -69,6 +69,14 @@ async def scan_status(request: Request, scan_id: str) -> ScanStatus:
         except Exception:
             pass
     raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="scan not found")
+
+
+@router.post("/{scan_id}/ingest", response_model=Message)
+async def ingest_frames(request: Request, scan_id: str, body: FrameIngest) -> Message:
+    """Relay live frames from an out-of-process CLI scan (`--live-ui`) into the
+    Live Monitor. Token-gated like every other route; presentation only."""
+    await _mgr(request).ingest_external(scan_id, body.domain, body.mode, body.frames)
+    return Message(detail="ok")
 
 
 @router.post("/{scan_id}/cancel", response_model=ScanStatus)

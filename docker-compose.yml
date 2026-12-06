@@ -1,0 +1,77 @@
+# Recon-AI full stack: Postgres + the web console/engine, all in containers.
+#
+#   docker compose up --build            # build image, start DB + web UI
+#   docker compose logs -f web           # watch (prints the auth token if unset)
+#   docker compose run --rm cli scan example.com            # one-off CLI scan
+#   docker compose run --rm cli osint example.com           # passive tier
+#   docker compose down                  # stop (keeps the pg volume)
+#
+# Config comes from the host environment / a local .env (see .env.example).
+name: recon-ai
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: recon
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-recon}
+      POSTGRES_DB: recon
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U recon -d recon"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  web:
+    build: .
+    image: recon-ai:latest
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      RECON_AI_WEB_HOST: 0.0.0.0
+      RECON_AI_WEB_PORT: "8787"
+      # Unset = a random token is generated and printed once to the logs.
+      RECON_AI_WEB_TOKEN: ${RECON_AI_WEB_TOKEN:-}
+      RECON_AI_DB_URL: postgresql+asyncpg://recon:${POSTGRES_PASSWORD:-recon}@postgres:5432/recon
+      # The browser talks to the API on the mapped host port; allow that origin.
+      RECON_AI_WEB_CORS: ${RECON_AI_WEB_CORS:-http://localhost:8787,http://127.0.0.1:8787}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      RECON_AI_EVIDENCE_KEY: ${RECON_AI_EVIDENCE_KEY:-}
+      RECON_AI_PROXY: ${RECON_AI_PROXY:-}
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      CENSYS_API_KEY: ${CENSYS_API_KEY:-}
+      CENSYS_ORG_ID: ${CENSYS_ORG_ID:-}
+    ports:
+      # Loopback-only by default (the token is the gate for anything wider).
+      - "127.0.0.1:8787:8787"
+    volumes:
+      - results:/data/results
+    restart: unless-stopped
+
+  # One-off CLI/MCP runs against the same image + DB. Not started by `up`
+  # (profile-gated); invoke with `docker compose run --rm cli <args>`.
+  cli:
+    build: .
+    image: recon-ai:latest
+    profiles: ["cli"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      RECON_AI_DB_URL: postgresql+asyncpg://recon:${POSTGRES_PASSWORD:-recon}@postgres:5432/recon
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      RECON_AI_EVIDENCE_KEY: ${RECON_AI_EVIDENCE_KEY:-}
+      RECON_AI_PROXY: ${RECON_AI_PROXY:-}
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      CENSYS_API_KEY: ${CENSYS_API_KEY:-}
+    volumes:
+      - results:/data/results
+    entrypoint: ["recon-entrypoint", "python", "-m", "cli.main"]
+
+volumes:
+  pgdata:
+  results:

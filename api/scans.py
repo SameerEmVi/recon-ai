@@ -75,6 +75,7 @@ def build_scan_controller(cfg: ScanCreate, scope, *, db_url: str | None,
         rate_limit=cfg.rate_limit,
         max_concurrency=cfg.max_concurrency,
         module_concurrency=cfg.module_concurrency,
+        heavy_per_host=cfg.max_heavy_per_host,
         hybrid=cfg.hybrid,
         workers=cfg.workers,
         hybrid_targets=cfg.targets,
@@ -100,6 +101,9 @@ class ScanEntry:
     task: asyncio.Task | None = None
     controller: object | None = None   # in-process ScanController (for cancel/WS tap)
     monitor_task: asyncio.Task | None = None   # live-monitor sampler (WebSocket)
+    # An external scan (CLI --live-ui) runs in another process and only pushes
+    # live frames here; there is no task/proc to cancel from this side.
+    external: bool = False
     # Out-of-process (default): the scan runs in its own subprocess so the web
     # server's event loop is never starved by scan work.
     proc: object | None = None                 # asyncio subprocess Process
@@ -429,6 +433,34 @@ class ScanManager:
                 await engine.dispose()
         except Exception as exc:
             log.debug("mark db cancelled failed: %s", exc)
+
+    # ── external scans (CLI --live-ui pushes frames here) ──────────────────────
+
+    async def ingest_external(self, scan_id: str, domain: str, mode: str,
+                              frames: list[dict]) -> ScanEntry:
+        """Relay live frames from an out-of-process CLI scan into the hub + the
+        registry, so a scan started anywhere shows in the Live Monitor. The first
+        batch registers the scan; frames settle its counters/status exactly as the
+        subprocess pump does. Never scans — pure presentation relay."""
+        entry = self._entries.get(scan_id)
+        if entry is None:
+            from policy import resolve_mode
+            try:
+                canon = resolve_mode(mode)[0]
+            except Exception:
+                canon = mode
+            entry = ScanEntry(scan_id=scan_id, domain=domain, mode=canon, external=True)
+            self._entries[scan_id] = entry
+        for frame in frames:
+            if self._hub is not None:
+                try:
+                    await self._hub.publish(frame)
+                except Exception:
+                    pass
+            self._apply_frame(entry, frame)
+        if entry.status in ("complete", "failed", "cancelled") and entry.completed_at is None:
+            entry.completed_at = _now()
+        return entry
 
     def get(self, scan_id: str) -> ScanEntry | None:
         return self._entries.get(scan_id)

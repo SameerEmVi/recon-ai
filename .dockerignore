@@ -1,0 +1,37 @@
+# VCS / editor / agent
+.git
+.gitignore
+.claude
+.vscode
+.idea
+
+# Python caches & local venvs
+**/__pycache__
+**/*.pyc
+**/*.pyo
+.venv
+venv
+.mypy_cache
+.pytest_cache
+.ruff_cache
+
+# Node (the SPA is built inside the image, not copied from host)
+frontend/node_modules
+frontend/dist
+node_modules
+
+# Local data that must never bake into the image
+results
+*.db
+*.sqlite
+*.sqlite3
+*.frames.jsonl
+*.config.json
+
+# Docs/build artifacts not needed at runtime
+dist
+build
+*.egg-info
+
+# Local env files (compose reads host env / .env at runtime instead)
+.env

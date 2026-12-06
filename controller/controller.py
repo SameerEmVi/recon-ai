@@ -90,6 +90,7 @@ class ScanController:
         hybrid: bool = False,
         workers: int | None = None,             # worker-pool size (default 10 in hybrid)
         module_concurrency: int | None = None,  # per-target concurrency on the shared limiter
+        heavy_per_host: int | None = 1,          # max heavy external tools (ffuf/nuclei/katana) per host at once
         hybrid_targets: list[str] | None = None,  # authorized subdomains to scan concurrently
         # Resolved-IP port scanning: authorize the IPs that in-scope hosts resolve
         # to as scan targets (so rustscan/naabu can run). CDN/cloud edge IPs are
@@ -116,6 +117,7 @@ class ScanController:
         self._rate_limiter = RateLimiter(
             rate_limit, max_concurrency, name="scan",
             per_target_concurrency=module_concurrency,
+            heavy_per_host_concurrency=heavy_per_host,
         )
         self._hybrid = bool(hybrid)
         self._workers = workers

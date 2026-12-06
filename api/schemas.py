@@ -31,6 +31,7 @@ class ScanCreate(BaseModel):
     rate_limit: float | None = Field(None, gt=0)
     max_concurrency: int | None = Field(None, gt=0)
     module_concurrency: int | None = Field(None, gt=0, description="Max simultaneous requests per host.")
+    max_heavy_per_host: int = Field(1, gt=0, description="Max flood-prone tools (ffuf/nuclei/katana) hitting one host at once.")
     # Hybrid parallel engine (opt-in).
     hybrid: bool = False
     workers: int = Field(10, ge=1, le=50)
@@ -79,3 +80,11 @@ class Message(BaseModel):
 # Generic row passthroughs (hosts/findings) — the engine already sanitizes these.
 class GenericRows(BaseModel):
     items: list[dict[str, Any]]
+
+
+class FrameIngest(BaseModel):
+    """A batch of live frames pushed by a CLI scan (`--live-ui`) so it appears in
+    the Live Monitor. Relayed to the hub; never triggers scanning."""
+    domain: str = Field(..., min_length=1)
+    mode: str = "pentest"
+    frames: list[dict[str, Any]] = Field(default_factory=list)

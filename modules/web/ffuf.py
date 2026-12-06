@@ -213,7 +213,7 @@ class FfufModule(BaseModule):
             # flush its results file before we'd ever kill it.
             ok = await FfufWrapper(
                 timeout=run_to + 30, limiter=self.rate_limiter
-            ).run(cmd, bucket=f"ffuf:{parsed.hostname or base}")
+            ).run(cmd, bucket=f"heavy:{parsed.hostname or base}:ffuf")
             if not ok:
                 return
 
