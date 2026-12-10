@@ -34,12 +34,45 @@ async def create_scan(request: Request, cfg: ScanCreate) -> ScanCreated:
 
 @router.get("", response_model=list[ScanStatus])
 async def list_scans(request: Request) -> list[ScanStatus]:
-    return [
-        ScanStatus(scan_id=e.scan_id, domain=e.domain, status=e.status, mode=e.mode,
-                   event_count=e.event_count, error=e.error,
-                   created_at=e.created_at, completed_at=e.completed_at)
-        for e in _mgr(request).list()
-    ]
+    """List scans, newest first.
+
+    Live scans from this server process (the in-memory ScanManager) are merged
+    with scans persisted in the database — so scans that ran in a previous
+    server session (or were migrated in) remain visible and selectable in the UI
+    instead of vanishing on restart. In-memory entries win on id (they carry the
+    live status); DB-only scans are appended.
+    """
+    by_id: dict[str, ScanStatus] = {}
+    for e in _mgr(request).list():
+        by_id[str(e.scan_id)] = ScanStatus(
+            scan_id=e.scan_id, domain=e.domain, status=e.status, mode=e.mode,
+            event_count=e.event_count, error=e.error,
+            created_at=e.created_at, completed_at=e.completed_at)
+
+    db_url = request.app.state.settings.db_url
+    if db_url:
+        try:
+            from database.repository import ScanRepository
+            from database.session import make_engine, make_session_factory
+            engine = make_engine(db_url)
+            try:
+                async with make_session_factory(engine)() as session:
+                    for scan in await ScanRepository(session).recent_all(limit=200):
+                        sid = str(scan.id)
+                        if sid in by_id:
+                            continue
+                        by_id[sid] = ScanStatus(
+                            scan_id=sid, domain=scan.target_domain, status=scan.status,
+                            mode=scan.mode, event_count=scan.event_count, error=None,
+                            created_at=scan.created_at, completed_at=scan.completed_at)
+            finally:
+                await engine.dispose()
+        except Exception:
+            # DB unavailable / fresh install: fall back to just the live list.
+            pass
+
+    return sorted(by_id.values(),
+                  key=lambda s: (s.created_at or ""), reverse=True)
 
 
 @router.get("/{scan_id}", response_model=ScanStatus)

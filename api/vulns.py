@@ -37,7 +37,13 @@ def _row(f) -> dict:
         "tier", "source_module", "timestamp", "url", "references", "remediation",
     }
     extra = {k: v for k, v in ev.items() if k not in known}
+    # Confidence may be stored as a number or a numeric string in the evidence
+    # JSON; coerce to float (or None) so downstream sorting/formatting is safe.
     conf = ev.get("confidence")
+    try:
+        conf = float(conf) if conf is not None else None
+    except (TypeError, ValueError):
+        conf = None
     return {
         "id": str(f.id),
         "host": f.host,

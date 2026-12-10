@@ -22,6 +22,8 @@ htmlcov/
 # Local secrets & config
 .env
 .env.*
+# the template is safe to track (no real secrets)
+!.env.example
 *.local.json
 .claude/settings.local.json
 

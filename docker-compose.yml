@@ -34,8 +34,10 @@ services:
     environment:
       RECON_AI_WEB_HOST: 0.0.0.0
       RECON_AI_WEB_PORT: "8787"
-      # Unset = a random token is generated and printed once to the logs.
-      RECON_AI_WEB_TOKEN: ${RECON_AI_WEB_TOKEN:-}
+      # Known default so the UI works out of the box on localhost — paste this
+      # same value into the console's token field on first load. OVERRIDE it (in
+      # .env or the environment) for anything beyond a local, loopback-only run.
+      RECON_AI_WEB_TOKEN: ${RECON_AI_WEB_TOKEN:-recon-ai-local}
       RECON_AI_DB_URL: postgresql+asyncpg://recon:${POSTGRES_PASSWORD:-recon}@postgres:5432/recon
       # The browser talks to the API on the mapped host port; allow that origin.
       RECON_AI_WEB_CORS: ${RECON_AI_WEB_CORS:-http://localhost:8787,http://127.0.0.1:8787}
